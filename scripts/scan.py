@@ -64,18 +64,21 @@ def research_tier(client, tier):
         "\n\nResearch this tier's scope and return your findings as the structured JSON schema provided."
     )
 
-    result = run_research(client, system, user, config.TIER_RESEARCH_SCHEMA)
+    result = run_research(
+        client, system, user, config.TIER_RESEARCH_SCHEMA,
+        max_uses=config.TIER_WEB_SEARCH_MAX_USES,
+    )
     return existing, result
 
 
-def run_research(client, system, user, schema):
+def run_research(client, system, user, schema, max_uses):
     messages = [{"role": "user", "content": user}]
-    tools = [{"type": "web_search_20260318", "name": "web_search", "max_uses": 8}]
+    tools = [{"type": "web_search_20260318", "name": "web_search", "max_uses": max_uses}]
     resp = None
     for _ in range(5):
         resp = client.messages.create(
             model=config.MODEL,
-            max_tokens=8192,
+            max_tokens=config.MAX_TOKENS,
             system=system,
             tools=tools,
             output_config={"effort": "low", "format": {"type": "json_schema", "schema": schema}},
@@ -201,7 +204,10 @@ def research_tips(client, table):
         "Tips already in this table:\n" + json.dumps(existing_tips, indent=2) +
         "\n\nFind 0-2 new tips and return them as the structured JSON schema provided."
     )
-    return run_research(client, system, user, config.TIP_RESEARCH_SCHEMA)
+    return run_research(
+        client, system, user, config.TIP_RESEARCH_SCHEMA,
+        max_uses=config.TIP_WEB_SEARCH_MAX_USES,
+    )
 
 
 def process_tip_table(client, table):
@@ -220,7 +226,7 @@ def process_tip_table(client, table):
     return added
 
 
-def write_daily_guide(all_new_tips):
+def write_daily_guide(all_new_tips, tips_research_ran):
     existing = nc.query_data_source(config.DAILY_GUIDE_DS)
     for row in existing:
         if nc.get_prop_text(row, "Date") == TODAY:
@@ -231,9 +237,12 @@ def write_daily_guide(all_new_tips):
         table_name, tip_text = all_new_tips[0]
         featured = f"{table_name}: {tip_text}"
         additions = "; ".join(f"{t}: {tip}" for t, tip in all_new_tips)
-    else:
+    elif tips_research_ran:
         featured = "No new tips today - the four tip tables already cover the ground well."
         additions = "No new tips added today"
+    else:
+        featured = "Tip research runs weekly (Mondays) to keep costs down - nothing checked today."
+        additions = "Skipped today - tip research only runs on Mondays"
 
     name = f"Daily Guide - {datetime.now(timezone.utc).strftime('%B %-d, %Y')}"
     nc.create_page(config.DAILY_GUIDE_DS, {
@@ -266,17 +275,21 @@ def main():
         except Exception as e:
             log(f"  ERROR processing {tier['name']}: {e}")
 
-    log("=== Career skills tip tables ===")
+    tips_research_ran = datetime.now(timezone.utc).weekday() == config.TIP_RESEARCH_WEEKDAY
     all_new_tips = []
-    for table in config.TIP_TABLES:
-        try:
-            all_new_tips.extend(process_tip_table(client, table))
-        except Exception as e:
-            log(f"  ERROR processing {table['name']}: {e}")
+    if tips_research_ran:
+        log("=== Career skills tip tables (weekly run) ===")
+        for table in config.TIP_TABLES:
+            try:
+                all_new_tips.extend(process_tip_table(client, table))
+            except Exception as e:
+                log(f"  ERROR processing {table['name']}: {e}")
+    else:
+        log("=== Career skills tip tables: skipped (weekly, runs Mondays only) ===")
 
     log("=== Daily Master Guide ===")
     try:
-        write_daily_guide(all_new_tips)
+        write_daily_guide(all_new_tips, tips_research_ran)
     except Exception as e:
         log(f"  ERROR writing daily guide: {e}")
 
