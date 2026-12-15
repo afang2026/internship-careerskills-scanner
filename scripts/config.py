@@ -7,6 +7,18 @@ set by the GitHub Actions workflow from repo secrets.
 
 MODEL = "claude-haiku-5-5"
 
+# Cost controls - tuned down from the initial build to target ~$1/month.
+# The model's own token cost is tiny on Haiku; the bigger unknown is the
+# web_search tool's per-search cost, so these caps matter more than the
+# model choice does.
+MAX_TOKENS = 3072
+TIER_WEB_SEARCH_MAX_USES = 3
+TIP_WEB_SEARCH_MAX_USES = 2
+# Career-skills tip research is evergreen advice, not time-sensitive like
+# internship deadlines - only run it once a week (0 = Monday) instead of
+# every scan to cut call volume roughly 7x on that part of the job.
+TIP_RESEARCH_WEEKDAY = 0
+
 # Status values that mean "still waiting / not yet actioned" - these are the
 # ones eligible for auto-archiving to Gone once their deadline has passed.
 OPEN_STATUSES = {"Open Now", "Opens Soon", "Watchlist - Date TBD"}
