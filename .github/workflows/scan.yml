@@ -2,7 +2,7 @@ name: Daily career pipeline scan
 
 on:
   schedule:
-    - cron: "13 14 * * *" # ~8:13 AM Central (UTC-6); drifts an hour during DST
+    - cron: "13 0,12 * * *" # ~6:13 AM and 6:13 PM Central (UTC-6); drifts an hour during DST
   workflow_dispatch:
 
 jobs:
