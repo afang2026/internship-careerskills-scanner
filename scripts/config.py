@@ -7,13 +7,16 @@ set by the GitHub Actions workflow from repo secrets.
 
 MODEL = "claude-haiku-5-5"
 
-# Cost controls - tuned down from the initial build to target ~$1/month.
-# The model's own token cost is tiny on Haiku; the bigger unknown is the
-# web_search tool's per-search cost, so these caps matter more than the
-# model choice does.
-MAX_TOKENS = 3072
-TIER_WEB_SEARCH_MAX_USES = 3
-TIP_WEB_SEARCH_MAX_USES = 2
+# Cost controls - this whole scan is a vacation-safety-net fallback, not
+# the primary workflow (most days the user drives this directly via
+# Claude), so it's tuned for ~$0.25/month, not thoroughness. The model's
+# own token cost is tiny on Haiku; the bigger unknown is the web_search
+# tool's per-search cost, so search-count caps matter more than anything
+# else here. See scan.py's main() for the tier-rotation logic that works
+# alongside these.
+MAX_TOKENS = 2048
+TIER_WEB_SEARCH_MAX_USES = 2
+TIP_WEB_SEARCH_MAX_USES = 1
 # Career-skills tip research is evergreen advice, not time-sensitive like
 # internship deadlines - only run it once a week (0 = Monday) instead of
 # every scan to cut call volume roughly 7x on that part of the job.
