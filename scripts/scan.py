@@ -30,8 +30,7 @@ def log(msg):
     print(msg, flush=True)
 
 
-def research_tier(client, tier):
-    existing = nc.query_data_source(tier["ds_id"])
+def research_tier(client, tier, existing):
     existing_summary = [
         {
             "name": nc.get_prop_text(row, "Name"),
@@ -64,11 +63,10 @@ def research_tier(client, tier):
         "\n\nResearch this tier's scope and return your findings as the structured JSON schema provided."
     )
 
-    result = run_research(
+    return run_research(
         client, system, user, config.TIER_RESEARCH_SCHEMA,
         max_uses=config.TIER_WEB_SEARCH_MAX_USES,
     )
-    return existing, result
 
 
 def run_research(client, system, user, schema, max_uses):
@@ -130,40 +128,11 @@ def move_to_gone(page, tier_name, reason, last_known_status):
     nc.trash_page(page["id"])
 
 
-def process_tier(client, tier):
-    existing, result = research_tier(client, tier)
-    by_name = {nc.get_prop_text(row, "Name"): row for row in existing}
-
-    added = 0
-    for new_row in result.get("new_rows", []):
-        if tier["freshman_only"] and not new_row.get("freshman_eligible"):
-            continue
-        if new_row["name"] in by_name:
-            continue
-        nc.create_page(tier["ds_id"], build_tier_properties(new_row))
-        added += 1
-
-    updated = 0
-    for upd in result.get("updates", []):
-        row = by_name.get(upd["name"])
-        if not row:
-            continue
-        current_status = nc.get_prop_text(row, "Status")
-        if current_status == "Applied":
-            continue
-        props = {
-            "Status": nc.status(upd["new_status"]),
-            "Why It Matters": nc.rich_text(upd["new_why_it_matters"]),
-            "Last Checked": nc.date(TODAY),
-        }
-        if upd.get("new_deadline"):
-            props["Deadline"] = nc.date(upd["new_deadline"])
-        nc.update_page(row["id"], props)
-        updated += 1
-
-    # Deterministic archiving: deadline passed while still "open", or
-    # confirmed discontinued, or already marked "Not a Fit".
-    discontinued = set(result.get("confirmed_discontinued", []))
+def archive_stale_rows(existing, tier_name, discontinued):
+    """Pure-Python, no-API-call pass: moves deadline-passed or 'Not a Fit'
+    rows to Gone. Runs every day for every tier regardless of whether that
+    tier got a research pass today - it's free, so there's no reason to
+    throttle it."""
     moved = 0
     for row in existing:
         name = nc.get_prop_text(row, "Name")
@@ -179,10 +148,51 @@ def process_tier(client, tier):
         elif deadline and status in config.OPEN_STATUSES and deadline < TODAY:
             reason = f"Deadline {deadline} passed while status was still '{status}' - never applied."
         if reason:
-            move_to_gone(row, tier["name"], reason, status)
+            move_to_gone(row, tier_name, reason, status)
             moved += 1
+    return moved
 
-    log(f"  {tier['name']}: +{added} new, {updated} updated, {moved} moved to Gone")
+
+def process_tier(client, tier, do_research):
+    existing = nc.query_data_source(tier["ds_id"])
+    by_name = {nc.get_prop_text(row, "Name"): row for row in existing}
+
+    added = updated = 0
+    discontinued = set()
+
+    if do_research:
+        result = research_tier(client, tier, existing)
+        discontinued = set(result.get("confirmed_discontinued", []))
+
+        for new_row in result.get("new_rows", []):
+            if tier["freshman_only"] and not new_row.get("freshman_eligible"):
+                continue
+            if new_row["name"] in by_name:
+                continue
+            nc.create_page(tier["ds_id"], build_tier_properties(new_row))
+            added += 1
+
+        for upd in result.get("updates", []):
+            row = by_name.get(upd["name"])
+            if not row:
+                continue
+            current_status = nc.get_prop_text(row, "Status")
+            if current_status == "Applied":
+                continue
+            props = {
+                "Status": nc.status(upd["new_status"]),
+                "Why It Matters": nc.rich_text(upd["new_why_it_matters"]),
+                "Last Checked": nc.date(TODAY),
+            }
+            if upd.get("new_deadline"):
+                props["Deadline"] = nc.date(upd["new_deadline"])
+            nc.update_page(row["id"], props)
+            updated += 1
+
+    moved = archive_stale_rows(existing, tier["name"], discontinued)
+
+    label = tier["name"] if do_research else f"{tier['name']} (archive-only, no research today)"
+    log(f"  {label}: +{added} new, {updated} updated, {moved} moved to Gone")
     return added, updated, moved
 
 
@@ -265,10 +275,17 @@ def main():
     client = anthropic.Anthropic()
     totals = {"added": 0, "updated": 0, "moved": 0}
 
-    log("=== Internship tiers ===")
-    for tier in config.TIERS:
+    # Vacation-safety-net mode: this scan is a fallback for whenever the
+    # user isn't around to drive things directly, not the main workflow -
+    # so research is spread thin. Every tier gets a free, no-API-call
+    # archive-only pass every day; only one tier per day (rotating) gets an
+    # actual web_search research pass, so each tier is still re-researched
+    # roughly every 3 days without paying for 3x the searches daily.
+    research_idx = date.today().timetuple().tm_yday % len(config.TIERS)
+    log(f"=== Internship tiers (researching: {config.TIERS[research_idx]['name']}) ===")
+    for i, tier in enumerate(config.TIERS):
         try:
-            added, updated, moved = process_tier(client, tier)
+            added, updated, moved = process_tier(client, tier, do_research=(i == research_idx))
             totals["added"] += added
             totals["updated"] += updated
             totals["moved"] += moved
